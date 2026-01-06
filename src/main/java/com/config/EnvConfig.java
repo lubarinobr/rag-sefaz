@@ -47,6 +47,19 @@ public class EnvConfig {
         return dotenv.get(key);
     }
 
+    // LLM Provider Configuration
+    public static String getLlmProvider() {
+        return dotenv.get("LLM_PROVIDER", "gemini"); // Default to gemini
+    }
+
+    public static String getOpenAiApiKey() {
+        return dotenv.get("OPENAI_API_KEY");
+    }
+
+    public static String getOpenAiModelName() {
+        return dotenv.get("OPENAI_MODEL_NAME", "gpt-3.5-turbo");
+    }
+
     /**
      * Get environment variable with default value
      */

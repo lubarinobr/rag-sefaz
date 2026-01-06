@@ -12,6 +12,7 @@ import dev.langchain4j.model.chat.ChatLanguageModel;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2.AllMiniLmL6V2EmbeddingModel;
 import dev.langchain4j.model.googleai.GoogleAiGeminiChatModel;
+import dev.langchain4j.model.openai.OpenAiChatModel; // Import OpenAI Model
 import dev.langchain4j.store.embedding.EmbeddingMatch;
 import dev.langchain4j.store.embedding.EmbeddingStore;
 import dev.langchain4j.store.embedding.pgvector.PgVectorEmbeddingStore;
@@ -37,15 +38,11 @@ public class RagServiceImpl implements RagService {
     private final ChatLanguageModel chatModel;
     private final SemanticCacheService semanticCache;
 
-    // In-memory global context (Note: In a stateless service scaling horizontally,
-    // these would ideally be stored in a separate persistent store or computed per
-    // request/document ID.
-    // For this single-node implementation, we keep them here.)
     private final List<TextSegment> allSegments = new ArrayList<>();
     private final Set<String> globalDetectedUrls = new HashSet<>();
 
     public RagServiceImpl() {
-        // Initialize Vector Store (PostgreSQL)
+        // Initialize Vector Store
         this.embeddingStore = PgVectorEmbeddingStore.builder()
                 .host(EnvConfig.getPostgresHost())
                 .port(EnvConfig.getPostgresPort())
@@ -58,22 +55,32 @@ public class RagServiceImpl implements RagService {
                 .dropTableFirst(false)
                 .build();
 
-        // Initialize Embedding Model
         this.embeddingModel = new AllMiniLmL6V2EmbeddingModel();
-
-        // Initialize Semantic Cache
         this.semanticCache = new SemanticCacheService();
-
-        // Document & Chat utilities
         this.documentSplitter = DocumentSplitters.recursive(800, 200);
         this.documentProcessor = new DocumentProcessor();
-        this.chatModel = GoogleAiGeminiChatModel.builder()
-                .apiKey(EnvConfig.getGoogleAiApiKey())
-                .modelName(EnvConfig.getGeminiModelName())
-                .temperature(0.2)
-                .maxOutputTokens(8192)
-                .timeout(Duration.ofMinutes(2))
-                .build();
+
+        // Initialize Chat Model based on Provider
+        String provider = EnvConfig.getLlmProvider().toLowerCase();
+        log.info("Initializing LLM Provider: {}", provider);
+
+        if ("openai".equals(provider)) {
+            this.chatModel = OpenAiChatModel.builder()
+                    .apiKey(EnvConfig.getOpenAiApiKey())
+                    .modelName(EnvConfig.getOpenAiModelName())
+                    .temperature(0.2)
+                    .timeout(Duration.ofMinutes(2))
+                    .build();
+        } else {
+            // Default to Gemini
+            this.chatModel = GoogleAiGeminiChatModel.builder()
+                    .apiKey(EnvConfig.getGoogleAiApiKey())
+                    .modelName(EnvConfig.getGeminiModelName())
+                    .temperature(0.2)
+                    .maxOutputTokens(8192)
+                    .timeout(Duration.ofMinutes(2))
+                    .build();
+        }
     }
 
     @Override
@@ -82,14 +89,11 @@ public class RagServiceImpl implements RagService {
             log.info("=== Indexing PDF: {} ===", documentPath);
             Document document = documentProcessor.loadPdf(documentPath);
 
-            // 1. Global URL Scan
             extractGlobalUrls(document.text());
 
-            // 2. Chunking
             List<TextSegment> segments = documentSplitter.split(document);
             log.info("Split into {} segments", segments.size());
 
-            // 3. Indexing
             for (TextSegment segment : segments) {
                 Embedding embedding = embeddingModel.embed(segment).content();
                 embeddingStore.add(embedding, segment);
@@ -120,12 +124,10 @@ public class RagServiceImpl implements RagService {
         // 2. Cache Miss - Proceed to RAG
         log.info("Cache Miss. Executing RAG pipeline...");
 
-        // Semantic Search
         List<EmbeddingMatch<TextSegment>> semanticMatches = embeddingStore.findRelevant(queryEmbedding, 8, 0.4);
         List<TextSegment> relevanceSegments = new ArrayList<>();
         semanticMatches.forEach(m -> relevanceSegments.add(m.embedded()));
 
-        // Keyword Search Enhancement
         List<String> keywords = extractKeywords(question);
         if (!keywords.isEmpty()) {
             if (!allSegments.isEmpty()) {
@@ -140,7 +142,6 @@ public class RagServiceImpl implements RagService {
             }
         }
 
-        // Build Prompt Context
         String context = relevanceSegments.stream()
                 .distinct()
                 .map(TextSegment::text)
@@ -178,7 +179,6 @@ public class RagServiceImpl implements RagService {
                         """,
                 urlContext, context, question);
 
-        // Call LLM
         String answer = chatModel.generate(prompt);
         log.info("Answer generated successfully.");
 

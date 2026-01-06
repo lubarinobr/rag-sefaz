@@ -39,6 +39,13 @@
             <version>${langchain4j.version}</version>
         </dependency>
 
+        <!-- LangChain4j OpenAI Integration -->
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-open-ai</artifactId>
+            <version>${langchain4j.version}</version>
+        </dependency>
+
         <!-- LangChain4j Embeddings -->
         <dependency>
             <groupId>dev.langchain4j</groupId>
